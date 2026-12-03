@@ -20,12 +20,17 @@ GUIDES = {
 
 
 def export_batches(output):
+    """Đọc danh sách chờ đã khóa, lấy văn bản theo ID, chuẩn hóa rồi xuất CSV từng lô kèm
+    hướng dẫn và manifest.
+    """
     source_hashes = {}
     for path in (QUEUE_INDEX, CORPUS):
         digest = sha(path)
         if digest != load(path.parent / 'manifest.json')['output_sha256'][path.name]:
             raise ValueError(f'Frozen source changed: {path.name}')
         source_hashes[path.name] = digest
+    # Danh sách chờ quyết định câu nào thuộc từng lô. Nội dung vẫn lấy
+    # từ corpus theo comment_id để xuất đúng câu đã được chọn.
     index, _ = csv_rows(QUEUE_INDEX.read_bytes())
     pending = [row for row in read_jsonl(CORPUS) if row['split_role'] == 'PENDING_SUPPLEMENT']
     text_by_id = {row['comment_id']: row['text_source'] for row in pending}
@@ -54,6 +59,7 @@ def export_batches(output):
                     normalized.append({'comment_id': cid, 'text_clean': text})
                     changed += text != raw
                 else:
+                    # Giữ ID câu rỗng trong báo cáo để đối soát số dòng mỗi lô.
                     excluded_empty.append(cid)
             name = f'cmt_cho_gan_{chunk:02}_chuan_hoa.csv'
             write_csv(dest / name, normalized, FIELDS)

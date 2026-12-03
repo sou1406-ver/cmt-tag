@@ -13,12 +13,17 @@ EXTRA_RUNS = MODELS / "extra_seeds"
 
 
 def train():
+    """Dùng biên nhận seed đầu làm mốc để train thêm hai seed cho mỗi BERT trên cùng tập
+    train và revision.
+    """
     import modal
 
     texts, targets, dataset = read_train(FINAL)
     train_sha = dataset["train_sha256"]
     original_path = MODELS / "bert_modal_trained.json"
     original = load(original_path)
+    # Seed đầu đã được train bởi train_v2_final. Dùng biên nhận đó để giữ
+    # đúng dữ liệu, checkpoint gốc và cấu hình khi thêm hai seed.
     anchors = {entry["model"]: entry for entry in original["models"]}
     if (original["app"] != APP_NAME or anchors.keys() != BERT_NAMES.keys()
             or any(entry["train_sha256"] != train_sha or entry["train_size"] != len(texts)
@@ -33,6 +38,7 @@ def train():
         proof = load_proof(name)
         if anchors[name]["revision"] != proof["revision"]:
             raise ValueError(f"Pinned pretrained weights changed for {name}")
+        # Cùng tokenizer và dữ liệu cho hai seed nên có thể tokenize một lần.
         token_rows = None
         for seed in SEEDS[1:]:
             path = EXTRA_RUNS / f"{name}_{seed}.call.json"

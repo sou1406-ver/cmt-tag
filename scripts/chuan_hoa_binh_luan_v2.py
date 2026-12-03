@@ -1,8 +1,3 @@
-"""Chuẩn hóa bản đọc bình luận V2 từ Excel hoặc một câu nhập bằng CMD.
-
-Cần Python 3.10 trở lên. Chế độ Excel cần openpyxl.
-Quy tắc và bảng viết tắt đã chốt được đóng gói trong tệp này.
-"""
 import argparse
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -389,6 +384,11 @@ NEGATABLE = set('ai bao bảo bằng biết bị cần cho chê chi chịu chơi
                 'sợ thấy thể thích tin tới trọn tưởng vô xem xúc yêu ổn oan'.split())
 
 def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
+    # Lọc các mục có nghĩa để xét. Mục trống hoặc được đánh dấu giữ nguyên
+    # bị bỏ qua ở bước nạp bảng.
+    """Tạo hàm mở rộng viết tắt từ bảng chính và bảng bổ sung đã duyệt. Hàm dùng bảng thay
+    trực tiếp cho dạng rõ nghĩa và xét ngữ cảnh cho dạng đa nghĩa.
+    """
     supplemental = supplemental or {}
     finalized = {key: meaning for key, (meaning, _) in supplemental.items()
                  if meaning and meaning.casefold() not in {'skip', 'giữ nguyên'}}
@@ -396,6 +396,8 @@ def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
         token for token, meaning in glossary.items()
         if meaning and meaning.casefold() != 'skip' and 'giữ nguyên' not in meaning.casefold()
     }
+    # exact là bảng thay trực tiếp, ví dụ cmt -> comment. Các dạng đa nghĩa
+    # như bt đi vào nhánh xét ngữ cảnh khi quét câu.
     exact = {key: glossary[key] for key in DIRECT & approved}
     exact.update({key: NAMES.get(key, glossary[key]) for key in NAME_KEYS & approved})
     exact.update({key: value for key, value in SHORTCUTS.items()
@@ -404,13 +406,18 @@ def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
     exact.update({key: finalized[key] for key in SUPPLEMENT_DIRECT & finalized.keys()})
     exact.update({key.lower(): exact[key] for key in ['NYT', 'DHCL', 'CHT', 'NBN', 'CLVB', 'QOT', 'WTPR', 'EEAAO']
                   if key in exact})
+    # allowed quyết định dạng nào được xét tiếp, kể cả dạng chưa có trong exact.
     allowed = {token.casefold() for token in approved} | SETTLED.keys() | {'h'} | finalized.keys()
     folded = {key.casefold() for key in exact if key == key.lower()}
     candidates = re.compile(r'(?<!\w)(?:như[ \t]+cc|\w+)(?!\w)', re.IGNORECASE)
 
     def normalize(text, replacements=None):
+        """Quét một câu và áp dụng quy tắc viết tắt theo ngữ cảnh của câu đầu vào. Trả về văn
+        bản mới, danh sách dạng đã thay và danh sách dạng được giữ.
+        """
         matches = []
         held = []
+        # Bỏ qua các đoạn được bảo vệ như URL, emoji, emoticon và hashtag.
         opaque = list(OPAQUE.finditer(text))
         span_index = 0
         edits = []
@@ -425,6 +432,8 @@ def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
                 continue
             if key not in allowed and key != 'như cc' and not re.fullmatch(r'\w+ +cc', key):
                 continue
+            # Lấy ngữ cảnh từ câu đầu vào. Khi gặp bt trong "ko bt", từ đứng
+            # trước vẫn là ko vì các thay thế mới được ghi lại trong edits.
             before = text[:token.start()].casefold()
             after = text[token.end():].casefold()
             following = re.match(r'\s+(\w+)', after)
@@ -434,12 +443,14 @@ def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
             # Keep shorthand within obfuscated words, codes and numeric units literal.
             in_code = bool(re.match(r'[./-]\w', after) or re.search(r'\w[./-]$', before))
             after_number = previous_word.isdecimal()
+            # Những nhánh cần nhận diện chủ đề tìm từ khóa trong 100 ký tự mỗi bên.
             nearby = before[-100:] + ' ' + after[:100]
             film_context = FILM.search(nearby)
             vietnamese = VIETNAMESE.search(nearby)
             at_clause_end = not after.strip() or bool(
                 re.match(r'\s*(?:[,.!?;:)]|=+\)|nữa\b|ạ\b|nha\b|nhé\b|mà\b)', after)
             ) or (span_index < len(opaque) and not text[token.end():opaque[span_index].start()].strip())
+            # Tra nghĩa thay trực tiếp trước. Nhánh ngữ cảnh có thể chọn nghĩa khác.
             replacement = exact.get(original)
             if original.islower() and key in folded:
                 replacement = exact[key]
@@ -459,6 +470,7 @@ def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
                 )
                 if is_exclamation:
                     replacement = 'Đm' if original.istitle() else 'đm'
+            # Xét từ theo sau mn, ví dụ "mn thấy sao" khớp với từ "thấy".
             elif key == 'mn' and original.islower() and vietnamese and (
                 next_word in MN_NEXT | {'bảo', 'nói', 'giúp', 'biết', 'ạ', 'cho', 'nhỉ'}
                 or at_clause_end
@@ -543,6 +555,8 @@ def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
             ):
                 replacement = 'nhân vật chính'
             elif key == 'nv' and not in_code:
+                # Xét nghĩa nhân viên trước bằng cụm nghề và từ khóa công việc.
+                # Nhánh nhân vật cần dấu hiệu về vai hoặc phim và vắng từ khóa công việc.
                 character_role = re.match(r'\s+(?:chính|phụ|phản diện|lịch sử|hư cấu)\b', after)
                 job_role = re.match(r'\s+(?:bảo vệ|phục vụ|bán hàng|thu ngân|soát vé|lễ tân|giao hàng)\b', after)
                 workplace = WORKPLACE.search(nearby)
@@ -559,6 +573,9 @@ def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
             ):
                 replacement = 'diễn viên'
             elif key == 'bt' and reading_copy and not in_code and (original.islower() or original.istitle()):
+                # Xét theo thứ tự: phủ định trước bt -> biết, ngữ cảnh đánh giá
+                # với vế sau phù hợp -> bình thường, mẫu như "ai bt là" -> biết.
+                # Trong "bt thì t xem", các điều kiện đều trượt nên giữ nguyên bt.
                 film_subject = re.search(r'\b(?:phim|nội dung|kịch bản|kỹ xảo|đồ họa|diễn xuất)(?:\s+(?:nó|thì|cũng))?\s+$', before)
                 rating = previous_word in {'thấy', 'rất', 'quá', 'khá'} or film_subject
                 if previous_word in {'không', 'khong', 'ko', 'k0', 'khum', 'k', 'kh', 'hk', 'hok', 'chẳng', 'chả', 'chưa', 'đéo'}:
@@ -607,6 +624,7 @@ def make_normalizer(glossary, supplemental=None, *, reading_copy=False):
                     replacements[(key, replacement)] += 1
             else:
                 held.append(key)
+        # Ghép các thay thế sau khi quét hết câu để mọi lần tra dùng cùng ngữ cảnh.
         output = []
         end = 0
         for start, stop, replacement in edits:
@@ -646,6 +664,7 @@ REVIEW = {
 }
 
 def word_pattern(terms):
+    """Tạo regex khớp nguyên từ hoặc cụm. Ưu tiên cụm dài để tránh bắt cụm ngắn bên trong."""
     return re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, sorted(terms, key=len, reverse=True))) + r')(?!\w)', re.I)
 
 CORRECTION_PATTERN = word_pattern(CORRECTIONS)
@@ -670,7 +689,7 @@ THANK_YOU_PREFIX = re.compile(r'\b(?:thank|thanh|thăn)\s*$')
 NON_DEV = {'T2_SCORE', 'T2_REVIEW_OR_EXCLUDE', 'PENDING_SUPPLEMENT'}
 
 def eligible_matches(pattern, text):
-    """Match literal phrases outside emoji, code, URLs, tags and handles."""
+    """Trả các vị trí khớp quy tắc ngoài đoạn được bảo vệ như URL, emoji, hashtag và mã."""
     protected = list(OPAQUE.finditer(text))
     cursor = 0
     for match in pattern.finditer(text):
@@ -681,6 +700,9 @@ def eligible_matches(pattern, text):
         yield match
 
 def correct(text):
+    """Áp dụng bảng sửa chính tả đã duyệt. Trả văn bản và danh sách thay đổi gồm vị trí, dạng
+    gốc và dạng mới.
+    """
     pieces = []
     edits = []
     cursor = 0
@@ -699,6 +721,9 @@ def correct(text):
 
 
 def normalize_reviewed_variants(text):
+    """Áp dụng các biến thể chính tả và viết tắt đã duyệt thêm. Một số mục vẫn cần kiểm tra
+    từ đứng trước hoặc sau.
+    """
     parts = []
     cursor = 0
     for match in eligible_matches(VILEXNORM_PATTERN, text):
@@ -706,8 +731,11 @@ def normalize_reviewed_variants(text):
         source = original.casefold()
         if original.isupper():
             continue
+        # Các biến thể đã duyệt vẫn có ngoại lệ theo ngữ cảnh.
+        # Chỉ mở rộng sv khi cụm theo sau có dấu hiệu về học tập.
         if source == 'sv' and not STUDENT_CUE.match(text[match.end():].casefold()):
             continue
+        # Giữ kiu trong cách viết lời cảm ơn, ví dụ thanh kiu.
         if source == 'kiu' and THANK_YOU_PREFIX.search(text[:match.start()].casefold()):
             continue
         target = VILEXNORM_RULES[source]
@@ -719,10 +747,8 @@ def normalize_reviewed_variants(text):
     return ''.join(parts)
 
 def minimal_filter_text(text):
-    """Small data view: NFC, exact valid HTML, CRLF/NBSP and outer whitespace.
-
-    Internal spacing/newlines and punctuation stay literal; no segmentation,
-    alias conversion, teencode, case changes or mention/name guessing.
+    """Làm sạch kỹ thuật mức tối thiểu bằng NFC, giải mã HTML hợp lệ và thống nhất xuống
+    dòng, NBSP. Giữ khoảng trắng bên trong câu và dấu câu.
     """
     import html,html.entities
     entity=re.compile(r'&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]+);')
@@ -736,6 +762,8 @@ def minimal_filter_text(text):
         elif name+';' not in html.entities.html5:return m[0]
         return html.unescape(m[0])
     current=text
+    # Giải mã HTML và chuẩn hóa Unicode bên ngoài URL, email, đoạn mã.
+    # Lặp tới khi văn bản ổn định để xử lý thực thể HTML lồng nhau.
     while True:
         parts=[];cursor=0
         def clean(s):return entity.sub(decode,unicodedata.normalize('NFC',s)).replace('\r\n','\n').replace('\r','\n').replace('\u00a0',' ')
@@ -760,11 +788,18 @@ normalize_abbreviations = make_normalizer(DEFAULT_GLOSSARY, DEFAULT_SUPPLEMENT, 
 
 
 def technical_text(text):
+    """Tạo bản chỉ làm sạch kỹ thuật. Bỏ ký tự điều khiển và gộp khoảng trắng sau bước làm
+    sạch tối thiểu.
+    """
     return ' '.join(CONTROL.sub('', minimal_filter_text(text)).split())
 
 
 def normalize_comment(text, *, apply_spelling=True, apply_reviewed_variants=True):
-    """Giữ nguyên chữ tục, emoji, emoticon và sắc thái ngoài quy tắc đã duyệt."""
+    """Nhận một câu rồi lần lượt làm sạch kỹ thuật, mở rộng viết tắt, sửa chính tả và áp dụng
+    các biến thể đã duyệt tùy cấu hình.
+    """
+    # Làm sạch kỹ thuật rồi mở rộng viết tắt. Chính tả và biến thể đã duyệt
+    # được xử lý tiếp trên câu đã mở rộng.
     base = technical_text(text)
     abbreviated, _, _ = normalize_abbreviations(base)
     if apply_spelling:
@@ -773,20 +808,27 @@ def normalize_comment(text, *, apply_spelling=True, apply_reviewed_variants=True
 
 
 def normalize_v2(text):
-    """Áp dụng cùng quy tắc đã chốt cho mọi câu, kể cả train và test."""
+    """Chuẩn hóa một câu bằng bộ quy tắc V2 đầy đủ. Đây là hàm chung cho dữ liệu train, T2 và
+    câu nhập trên web.
+    """
     return normalize_comment(text)
 
 
 def folded_word(word):
+    """Bỏ dấu tiếng Việt và đổi đ thành d để so các dạng từ khi tìm gợi ý chính tả."""
     return ''.join(c for c in unicodedata.normalize('NFD', word.replace('đ', 'd'))
                    if unicodedata.category(c) != 'Mn')
 
 
 def deletion_keys(word):
+    """Tạo khóa gồm dạng gốc và mọi dạng xóa một ký tự để tìm nhanh ứng viên gần giống."""
     return {word} | {word[:i]+word[i+1:] for i in range(len(word))}
 
 
 def near_spelling(left, right):
+    """Kiểm tra hai dạng từ có trùng hoặc chỉ lệch một lần thay, chèn, xóa hay đảo hai ký tự
+    liền nhau.
+    """
     if left == right:
         return True
     if len(left) == len(right):
@@ -803,10 +845,11 @@ def near_spelling(left, right):
 
 
 def corpus_suggestions(texts, limit=40):
-    """Rank similar spellings by corpus frequency and observed neighboring words.
-
-    Suggestions are evidence for review. They do not change any comment.
+    """Xếp hạng gợi ý chính tả từ tần suất và từ lân cận trong corpus. Trả gợi ý để người
+    duyệt trước khi thêm quy tắc.
     """
+    # Tần suất và từ lân cận dùng để xếp hạng đề xuất cho người duyệt.
+    # normalize_v2 chỉ sử dụng các quy tắc đã được chốt.
     frequency=Counter()
     surface=Counter()
     contexts=defaultdict(Counter)
@@ -865,7 +908,7 @@ def corpus_suggestions(texts, limit=40):
 
 
 def find_text_table(book, sheet_name, column_name, header_row):
-    """Find the source column from its header, or use explicit column and row."""
+    """Tìm sheet, dòng tiêu đề và số thứ tự cột văn bản nguồn trong workbook."""
     from openpyxl.utils.cell import column_index_from_string
 
     if sheet_name is not None:
@@ -889,6 +932,9 @@ def find_text_table(book, sheet_name, column_name, header_row):
 
 def export_workbook(input_file, output_file, sheet_name, column_name, header_row, *, suggest=False,
                     output_column=OUTPUT_HEADER):
+    """Đọc cột bình luận trong Excel, thêm hoặc cập nhật cột chuẩn hóa rồi ghi sang workbook
+    mới. Có thể kèm sheet gợi ý chính tả.
+    """
     try:
         from openpyxl import load_workbook
     except ModuleNotFoundError as error:
@@ -981,6 +1027,7 @@ def export_workbook(input_file, output_file, sheet_name, column_name, header_row
 
 
 def main():
+    """Đọc tham số dòng lệnh và chọn giữa chuẩn hóa một câu hoặc xử lý cả workbook."""
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--input', type=Path, help='File Excel .xlsx đầu vào')

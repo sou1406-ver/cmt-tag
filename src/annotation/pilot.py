@@ -20,6 +20,9 @@ DEFAULT=ROOT/'outputs/ai_labeling/pilot_20261113'
 
 
 def fingerprints(text):
+    """Với câu sau chuẩn hóa dài từ 40 ký tự, tạo tập mã băm của các cụm ba token liên tiếp
+    để dò gần trùng.
+    """
     tokens=__import__('re').findall(r'\w+|[^\w\s]',normal(text))
     return {digest('\n'.join(tokens[i:i+3])) for i in range(len(tokens)-2)} if len(normal(text))>=40 else set()
 
@@ -76,6 +79,9 @@ def protection(rows,source,root):
 
 
 def reference_index(values):
+    """Lập chỉ mục từ mỗi cụm token tới các câu chứa cụm đó. Chỉ mục thu hẹp số cặp cần so
+    khi kiểm tra gần trùng.
+    """
     sets=list({frozenset(s) for s in values if s});postings=defaultdict(set)
     for i,s in enumerate(sets):
         for key in s:postings[key].add(i)
@@ -83,6 +89,9 @@ def reference_index(values):
 
 
 def near_any(text,reference):
+    """Trả True nếu câu gần trùng ít nhất một câu tham chiếu, dùng độ tương đồng Jaccard từ
+    0,9 trên các cụm ba token.
+    """
     value=fingerprints(text)
     if isinstance(reference,dict):
         if not value:return False

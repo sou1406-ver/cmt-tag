@@ -27,6 +27,9 @@ class ModelOptions:
 
 
 def normalize_teencode(text):
+    """Mở rộng viết tắt theo bảng của tầng tiền xử lý mô hình. Tùy chọn này được tắt ở
+    baseline V2 chính thức.
+    """
     def replace(match):
         token = match[0]
         if token == 'mn':
@@ -38,10 +41,14 @@ def normalize_teencode(text):
 
 def reduce_elongation(text):
     # The literal repeated-letter rule is an ablation, not a spelling correction.
+    """Thu gọn chuỗi ký tự lặp kéo dài trước khi đưa văn bản vào mô hình."""
     return re.sub(r'([^\W\d_])\1{2,}', r'\1', text, flags=re.UNICODE)
 
 
 def text_model(text, options=ModelOptions()):
+    """Tạo dạng văn bản đầu vào cho mô hình từ câu đã làm sạch. Các cờ điều khiển viết tắt,
+    chữ kéo dài, dấu câu và tách từ.
+    """
     if isinstance(text, ModelText):
         raise ValueError('Already a model view; start from the original text_view')
     if not isinstance(text, str):
@@ -57,8 +64,9 @@ def text_model(text, options=ModelOptions()):
             from pyvi import ViTokenizer
             part = ViTokenizer.tokenize(part)
         return part
-    # Segment ordinary spans separately: protected symbols never enter PyVi,
-    # lowercasing, elongation, punctuation splitting or placeholder restoration.
+    # Chỉ biến đổi phần văn bản nằm ngoài các đoạn khớp PROTECTED.
+    # Các đoạn được bảo vệ giữ nguyên khi chuyển chữ thường, thu gọn chữ
+    # kéo dài, tách dấu câu hoặc tách từ bằng PyVi.
     parts = []; cursor = 0
     for match in PROTECTED.finditer(base):
         parts.extend([transform(base[cursor:match.start()]), match[0]])
@@ -68,11 +76,8 @@ def text_model(text, options=ModelOptions()):
 
 
 def model_view(row, observation=None):
-    """Conservative DOM-rule view for future train AND annotation use.
-
-    dom_text_v2 reports aggregate account-link deletions, not node evidence.
-    A successful check is DOM_RULE_MATCH, never VERIFIED_DOM_VIEW.
-    The caller must checksum-bind an observation to the original source row.
+    """Chọn dạng văn bản từ một bản ghi và thông tin DOM đi kèm. Trả nội dung cùng phương
+    pháp và lý do chọn để đối soát.
     """
     raw = row['text_raw']; fallback = row.get('text_minimal', minimal_filter_text(raw))
     result = dict(record_id=row['record_id'], source=row['source_dataset'],

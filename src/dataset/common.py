@@ -106,27 +106,58 @@ def verify(directory, mutable_files=()):
 NS={'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
 
 
+def xlsx_sheet_paths(archive):
+    workbook = ET.fromstring(archive.read('xl/workbook.xml'))
+    relationships = ET.fromstring(archive.read('xl/_rels/workbook.xml.rels'))
+    targets = {relation.get('Id'): relation.get('Target') for relation in relationships}
+    relationship_id = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'
+    paths = {}
+    for sheet in workbook.findall('s:sheets/s:sheet', NS):
+        target = targets[sheet.get(relationship_id)]
+        target = posixpath.normpath(target.lstrip('/') if target.startswith('/') else 'xl/' + target)
+        paths[sheet.get('name')] = target
+    return paths
+
+
+def xlsx_shared_strings(archive):
+    if 'xl/sharedStrings.xml' not in archive.namelist():
+        return []
+    tree = ET.fromstring(archive.read('xl/sharedStrings.xml'))
+    return [''.join(text.text or '' for text in cell.iter(f"{{{NS['s']}}}t")) for cell in tree]
+
+
+def xlsx_row_cells(row, strings, *, skip_formulas=False):
+    cells = {}
+    for cell in row.findall('s:c', NS):
+        if cell.find('s:f', NS) is not None:
+            if skip_formulas:
+                continue
+            raise ValueError('Formulas not allowed in manual quality data')
+        column = 0
+        for letter in cell.get('r', ''):
+            if not 'A' <= letter <= 'Z':
+                break
+            column = column * 26 + ord(letter) - ord('A') + 1
+        if not 1 <= column <= 16384:
+            raise ValueError('Invalid Excel cell address')
+        value = cell.findtext('s:v', '', NS)
+        if cell.get('t') == 's':
+            value = strings[int(value)]
+        elif cell.get('t') == 'inlineStr':
+            value = ''.join(text.text or '' for text in cell.findall('s:is//s:t', NS))
+        cells[column] = value
+    return cells
+
+
 def read_sheet(path,name):
     with zipfile.ZipFile(path) as z:
-        wb=ET.fromstring(z.read('xl/workbook.xml'))
-        sheet=next(s for s in wb.findall('s:sheets/s:sheet',NS) if s.get('name')==name)
-        rid=sheet.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id')
-        rel=next(r for r in ET.fromstring(z.read('xl/_rels/workbook.xml.rels')) if r.get('Id')==rid)
-        target=rel.get('Target');target=target.lstrip('/') if target.startswith('/') else posixpath.normpath('xl/'+target)
+        paths = xlsx_sheet_paths(z)
+        target = next(target for sheet, target in paths.items() if sheet == name)
         if not target.startswith('xl/worksheets/'):raise ValueError('External/invalid sheet')
-        strings=[]
-        if 'xl/sharedStrings.xml' in z.namelist():strings=[''.join(t.text or '' for t in s.iter('{'+NS['s']+'}t')) for s in ET.fromstring(z.read('xl/sharedStrings.xml'))]
+        strings = xlsx_shared_strings(z)
         tree=ET.fromstring(z.read(target));grid=[]
         for row in tree.findall('s:sheetData/s:row',NS):
-            cells={}
-            for cell in row.findall('s:c',NS):
-                if cell.find('s:f',NS) is not None:raise ValueError('Formulas not allowed in manual quality data')
-                address=cell.get('r');col=''.join(c for c in address if c.isalpha());n=0
-                for c in col:n=n*26+ord(c)-64
-                value=cell.findtext('s:v','',NS)
-                if cell.get('t')=='s':value=strings[int(value)]
-                elif cell.get('t')=='inlineStr':value=''.join(t.text or '' for t in cell.findall('.//s:t',NS))
-                cells[n]=value
+            cells = xlsx_row_cells(row, strings)
             if cells:grid.append(cells)
         headers=[grid[0].get(i,'') for i in range(1,max(grid[0])+1)]
         if len(set(headers))!=len(headers):raise ValueError('Duplicate headers')

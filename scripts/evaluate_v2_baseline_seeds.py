@@ -15,6 +15,9 @@ from src.web_demo import MODEL_NAMES, T2_ALL_MODELS_RESULTS_DIR, T2_THREE_SEED_R
 
 
 def evaluate():
+    """Fit và chấm bốn baseline qua ba seed, rồi ghép với dự đoán BERT cùng T2 để lưu kết quả
+    của đủ sáu mô hình.
+    """
     output = T2_ALL_MODELS_RESULTS_DIR
     if output.exists():
         raise FileExistsError("Use the sealed all-model evaluation already on disk")
@@ -22,6 +25,7 @@ def evaluate():
     _, test_sha, test = read_t2_input(FINAL)
     bert_report = verify(T2_THREE_SEED_RESULTS_DIR)
     bert_predictions = read_jsonl(T2_THREE_SEED_RESULTS_DIR / "predictions.local.jsonl")
+    # Chỉ gộp kết quả BERT nếu cùng snapshot và cùng thứ tự ID, nhãn với T2.
     receipt_sha = sha(MODELS / "bert_modal_trained.json")
     if (bert_report["kind"] != "V2_FINAL_T2_THREE_SEED_EVALUATION"
             or bert_report["std_definition"] != "sample_n_minus_1"
@@ -46,6 +50,7 @@ def evaluate():
         predictions[name] = {}
         for seed in SEEDS:
             model = v2_baseline_model(name)
+            # LinearSVC nhận seed. Hai bộ phân loại Naive Bayes không có random_state.
             if "model__random_state" in model.get_params():
                 model.set_params(model__random_state=seed)
             labels = model.fit(train_texts, train_labels).predict(texts).tolist()

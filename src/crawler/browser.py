@@ -12,10 +12,16 @@ BLOCKED = re.compile(r'captcha|checkpoint|temporarily blocked|tạm thời bị 
 
 
 def dom(page,source,action='read'):
+    """Chạy bộ đọc DOM JavaScript trên trang hiện tại để đọc nội dung hoặc yêu cầu mở thêm
+    bình luận.
+    """
     return page.execute_script('return ('+EXTRACT+')(arguments[0],arguments[1]);',source,action)
 
 
 def access_barrier(page):
+    """Kiểm tra URL và cảnh báo đang hiển thị để phát hiện trang đăng nhập, xác thực hoặc
+    chặn truy cập.
+    """
     if any(part in page.current_url for part in ('/login','/checkpoint','/captcha','/two_step_verification')):
         return True
     # Facebook can replace a heading between find_elements() and .text.
@@ -27,9 +33,8 @@ def access_barrier(page):
 
 
 def collect(page, store, post):
-    """NAVIGATE → WAIT → EXPAND → EXTRACT → SCROLL → SETTLE → FINISH.
-
-    Success means bounded visible DOM exhausted, never all Facebook comments.
+    """Thu bình luận hiển thị của một bài bằng vòng mở thêm, đọc DOM và cuộn. Trả trạng thái,
+    lý do dừng và các bước đã đi qua.
     """
     from selenium.webdriver.support.ui import WebDriverWait
     cfg = store.config
@@ -155,6 +160,9 @@ def collect(page, store, post):
 
 
 def run_posts(store, page, collector=collect, posts=None, finalize=True, sleeper=time.sleep):
+    """Chạy crawler theo danh sách bài, bỏ qua bài đã hoàn tất và ghi trạng thái từng lần thử
+    vào bộ lưu trữ.
+    """
     done = {p['post_url'] for p in store.posts if p['status']=='success'}
     try:
         for post in (store.config['posts'] if posts is None else posts)[:store.config['max_posts']]:

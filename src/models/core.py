@@ -30,28 +30,39 @@ GOLD_CONFIG={
     'tfidf_char_svm':{'feature':'char_wb','model':'svm','ngram_range':[3,5],'class_weight':'balanced','C':1.0},
 }
 
+# Đầu vào chính đã qua normalize_v2. Cả hai nhánh đối chứng dùng cùng
+# tiền xử lý baseline và tắt bước mở rộng teencode riêng của mô hình.
 V2_BASELINE_OPTIONS = ModelOptions(teencode=False, elongation=True, punctuation=True, segment=False)
 
 
 def gold_model(name):
-    """Predeclared models; NB deliberately never receives class_weight."""
+    """Dựng pipeline đặc trưng và bộ phân loại theo tên baseline. BoW dùng Naive Bayes, TF-
+    IDF dùng LinearSVC với trọng số lớp cân bằng.
+    """
     from sklearn.naive_bayes import ComplementNB
     cfg=GOLD_CONFIG[name]
     if cfg['feature']=='bow':
+        # BoW đếm số lần từng token xuất hiện. Hai baseline này chỉ dùng unigram.
         vec=CountVectorizer(ngram_range=(1,1),token_pattern=r'(?u)\b\w+\b')
         estimator=(ComplementNB if cfg['model']=='complement_nb' else MultinomialNB)(alpha=1.0)
     else:
+        # TF-IDF từ lấy một hoặc hai token theo regex. char_wb lấy cụm
+        # 3–5 ký tự trong từng đơn vị ngăn bằng khoảng trắng.
         vec=TfidfVectorizer(analyzer='char_wb',ngram_range=(3,5)) if cfg['feature']=='char_wb' else TfidfVectorizer(ngram_range=(1,2),token_pattern=r'(?u)\b\w+\b')
         estimator=LinearSVC(C=1.0,class_weight='balanced',random_state=20261113,max_iter=20000)
     return Pipeline([('vectorizer',vec),('model',estimator)])
 
 
 def _v2_baseline_texts(texts):
+    """Áp dụng cùng cấu hình tiền xử lý dành cho baseline V2 lên từng câu trong lô."""
     return [text_model(text, V2_BASELINE_OPTIONS) for text in texts]
 
 
 def v2_baseline_model(name):
-    """Apply the same text processing to both official V2 input variants."""
+    """Ghép tiền xử lý, vectorizer và bộ phân loại thành pipeline. Từ vựng và IDF được học
+    khi fit trên tập train.
+    """
+    # fit học từ vựng và IDF từ train. predict biến đổi bằng các đặc trưng đã học.
     estimator = gold_model(name)
     preprocessing = FunctionTransformer(_v2_baseline_texts)
     return Pipeline([('preprocessing', preprocessing), *estimator.steps])
@@ -180,6 +191,9 @@ def evaluate_gold(directory,train_path,root):
 
 
 def metrics(y,pred):
+    """Tính Accuracy, các chỉ số macro, điểm từng lớp và ma trận nhầm lẫn từ nhãn chuẩn và
+    nhãn dự đoán.
+    """
     report=classification_report(y,pred,labels=LABELS,output_dict=True,zero_division=0)
     return {'accuracy':float(accuracy_score(y,pred)),
             'macro_precision':report['macro avg']['precision'],'macro_recall':report['macro avg']['recall'],

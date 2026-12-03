@@ -24,6 +24,7 @@ config = dict(seed=20261123, epochs=4, batch_size=16, max_length=128,
 
 
 def file_hash(path):
+    """Tính SHA-256 cho tệp checkpoint hoặc cấu hình dùng để kiểm đúng phiên bản."""
     from hashlib import file_digest
 
     with Path(path).open("rb") as stream:
@@ -31,6 +32,9 @@ def file_hash(path):
 
 
 def model_key(name, train_sha, seed=config["seed"]):
+    """Tạo tên checkpoint từ tên BERT, mã băm train và thiết lập có seed để phân biệt các
+    lượt fit.
+    """
     if name not in {"phobert", "visobert"} or not re.fullmatch(r"[0-9a-f]{64}", train_sha):
         raise ValueError("Invalid demo checkpoint identity")
     if type(seed) is not int or not 0 <= seed < 2**32:
@@ -41,8 +45,12 @@ def model_key(name, train_sha, seed=config["seed"]):
 
 
 def pack(examples, padding, device):
+    """Đệm dãy token của một batch, tạo attention mask và chuyển hai tensor lên thiết bị chỉ
+    định.
+    """
     import torch
 
+    # Đệm theo câu dài nhất trong batch. Attention mask đánh dấu vị trí đệm.
     width = ceil(max(map(len, examples)) / 8) * 8
     ids = torch.tensor([row + [padding] * (width - len(row)) for row in examples], device=device)
     mask = torch.tensor([[1] * len(row) + [0] * (width - len(row)) for row in examples], device=device)
@@ -52,6 +60,9 @@ def pack(examples, padding, device):
 @app.function(image=image, gpu="L4", cpu=2, memory=6144, timeout=900, retries=0,
               volumes={mount: volume})
 def train_demo(name, proof, training_sha, token_rows, label_ids, pad, seed=config["seed"]):
+    """Fine-tune một BERT từ token ID và mã nhãn trên GPU Modal. Trả metadata gồm checkpoint,
+    seed, mã băm và loss từng epoch.
+    """
     import tempfile
 
     import torch
@@ -76,6 +87,7 @@ def train_demo(name, proof, training_sha, token_rows, label_ids, pad, seed=confi
         raise ValueError("Invalid training payload")
     if any(not 0 < len(row) <= config["max_length"] for row in token_rows):
         raise ValueError("Invalid token row")
+    # Tải đúng revision của checkpoint gốc và kiểm hash trước khi fine-tune.
     snapshot = Path(snapshot_download(proof["repository"], revision=proof["revision"],
                                       allow_patterns=list(proof["files"]), token=False))
     for filename, expected in proof["files"].items():
@@ -91,11 +103,13 @@ def train_demo(name, proof, training_sha, token_rows, label_ids, pad, seed=confi
     ).to(device)
     targets = torch.tensor(label_ids, device=device)
     counts = torch.bincount(targets, minlength=len(labels))
+    # Trọng số N/(K × số mẫu lớp) tăng ảnh hưởng của lớp ít mẫu khi tính loss.
     weights = len(label_ids) / (len(labels) * counts)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["learning_rate"],
                                   weight_decay=config["weight_decay"])
     steps = ceil(len(token_rows) / config["batch_size"]) * config["epochs"]
     scheduler = get_linear_schedule_with_warmup(optimizer, int(steps * config["warmup"]), steps)
+    # Seed điều khiển cách xáo thứ tự train. Sau mỗi batch cập nhật toàn bộ tham số.
     shuffle = torch.Generator().manual_seed(seed)
     losses = []
     trained_at = perf_counter()
@@ -116,9 +130,12 @@ def train_demo(name, proof, training_sha, token_rows, label_ids, pad, seed=confi
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
             scheduler.step()
+            # Tính loss epoch theo số mẫu của batch, kể cả batch cuối ngắn hơn.
             total += loss.item() * len(indices)
         losses.append(total / len(order))
         print(f"{name} seed {seed} epoch {epoch + 1}/{config['epochs']} loss={losses[-1]:.4f}", flush=True)
+    # Lưu checkpoint sau epoch cuối và loss huấn luyện từng epoch.
+    # Lượt fit này không nhận tập test hay validation.
     with tempfile.TemporaryDirectory(dir=mount) as stage:
         prepared = Path(stage) / key
         model.save_pretrained(prepared, safe_serialization=True)
@@ -135,6 +152,9 @@ def train_demo(name, proof, training_sha, token_rows, label_ids, pad, seed=confi
 
 @lru_cache(maxsize=1)
 def load_checkpoint(key):
+    """Đọc checkpoint đã fine-tune từ Modal Volume, kiểm mã băm và trả mô hình ở chế độ suy
+    luận cùng metadata.
+    """
     from shutil import copyfile
     from tempfile import TemporaryDirectory
 
@@ -165,6 +185,9 @@ def load_checkpoint(key):
 @app.function(image=image, cpu=2, memory=4096, timeout=90, scaledown_window=15,
               min_containers=0, max_containers=1, volumes={mount: volume})
 def predict(key, ids):
+    """Nhận mã checkpoint và token ID của một câu hoặc một lô. Trả nhãn dự đoán, điểm softmax
+    và mã băm tập train.
+    """
     import torch
 
     if not re.fullmatch(r"(phobert|visobert)-[0-9a-f]{16}-[0-9a-f]{12}", key):
@@ -190,6 +213,9 @@ def predict(key, ids):
 
 @app.local_entrypoint()
 def run(gpu: str = "L4"):
+    """Điểm vào Modal để chuẩn bị token ID, gửi hai tác vụ train GPU và ghi biên nhận
+    checkpoint.
+    """
     from src.web_bert import BERT_NAMES, RECEIPT, BertTokenizer, load_proof
     from src.web_demo import DEFAULT_TRAIN_DIR, read_train
 

@@ -19,6 +19,9 @@ SMOKE = ["Phim hay, diễn viên diễn rất tốt.", "Kịch bản lê thê, k
 
 
 def run_baselines(output, texts, targets, train_sha256):
+    """Fit bốn baseline từ văn bản và nhãn train. Lưu pipeline đã fit cùng manifest gắn với
+    mã băm tập train.
+    """
     if output.exists():
         if verify(output)["train_sha256"] != train_sha256:
             raise ValueError("Baseline output points to another train set")
@@ -31,6 +34,7 @@ def run_baselines(output, texts, targets, train_sha256):
             took = round(perf_counter() - started, 2)
             filename = f"{name}.joblib"
             joblib.dump(estimator, work / filename, compress=3)
+            # Đọc lại mô hình vừa lưu để thử đường dự đoán. Điểm T2 được tính riêng.
             predictions = joblib.load(work / filename).predict(SMOKE).tolist()
             if set(predictions) - set(LABELS):
                 raise ValueError(f"Baseline {name} returned invalid labels")
@@ -40,12 +44,16 @@ def run_baselines(output, texts, targets, train_sha256):
 
 
 def run(train_dir, output):
+    """Đọc snapshot train, chạy baseline cục bộ và gửi hai lượt fine-tune lên Modal. Kiểm tra
+    rồi lưu biên nhận BERT.
+    """
     import modal
 
     texts, targets, dataset = read_train(train_dir)
     train_sha256 = dataset["train_sha256"]
     output.mkdir(parents=True, exist_ok=True)
     submission_path = output / "modal_calls.json"
+    # Lưu ID của tác vụ Modal để lần chạy tiếp có thể lấy lại đúng kết quả.
     if submission_path.exists():
         submission = load(submission_path)
         if submission["train_sha256"] != train_sha256 or submission["app"] != APP_NAME:
@@ -62,6 +70,8 @@ def run(train_dir, output):
             continue
         tokenizer = BertTokenizer(name, proof)
         tokens = tokenizer.encode(texts)
+        # Gửi token ID và nhãn số cho quá trình train từ xa.
+        # Comment ID và văn bản gốc được giữ ở máy cục bộ.
         public_proof = {key: proof[key] for key in ("repository", "revision", "files")}
         call = worker.spawn(name, public_proof, train_sha256, tokens, label_ids, tokenizer.pad)
         submission["calls"][name] = call.object_id

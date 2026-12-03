@@ -102,9 +102,14 @@ def import_human(task_path, csv_path, output, annotator, blind, adjudication=Fal
 
 
 def pair_metrics(x,y):
-    """Shared categorical agreement; workflow states remain separate from sentiment."""
+    """Tính tỷ lệ khớp, Cohen’s Kappa và ma trận giữa hai dãy nhãn cùng thứ tự. Báo riêng kết
+    quả đủ năm quyết định và các cặp cùng thuộc ba nhãn cảm xúc.
+    """
     if not x or len(x)!=len(y): raise ValueError('Equal nonempty decision pairs required')
     def metrics(left,right,categories):
+        """Tính độ khớp quan sát và độ khớp kỳ vọng từ phân bố nhãn, sau đó dùng chúng để
+        tính Kappa.
+        """
         n=len(left);cx,cy=Counter(left),Counter(right)
         po=sum(u==v for u,v in zip(left,right))/n
         pe=sum(cx[k]*cy[k] for k in set(cx)|set(cy))/(n*n)
@@ -119,6 +124,9 @@ def pair_metrics(x,y):
 
 
 def agreement(left_path,right_path,output):
+    """Ghép hai bộ nhãn người gán độc lập theo ID. Lưu thống kê theo nhóm và danh sách câu
+    bất đồng.
+    """
     left,right=read_jsonl(left_path),read_jsonl(right_path)
     def index(rows):
         d={r['id']:r for r in rows}

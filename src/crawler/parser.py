@@ -9,7 +9,7 @@ METADATA_FIELDS=('source_name','source_type','reaction_count')
 
 
 def source_metadata(post):
-    """Source labels come from the input, never from a comment author's name."""
+    """Lấy thông tin nguồn từ cấu hình bài crawl, tách khỏi thông tin tác giả bình luận."""
     name=post.get('source_name')
     kind=post.get('source_type')
     if name=='':name=None
@@ -65,6 +65,9 @@ def valid_text_metadata(row):
 
 
 def facebook_url(url):
+    """Kiểm tra URL Facebook HTTPS rồi tạo dạng chuẩn có các tham số cần để xác định bài,
+    bình luận và phản hồi.
+    """
     if not isinstance(url, str):
         raise ValueError('Expected a URL string')
     parts = urlsplit(url)
@@ -80,6 +83,9 @@ def facebook_url(url):
 
 
 def post_id(url):
+    """Trích ID bài từ đường dẫn hoặc tham số URL. Trả None nếu URL hợp lệ nhưng thiếu ID
+    nhận diện.
+    """
     url = facebook_url(url)
     parts = urlsplit(url)
     query = parse_qs(parts.query)
@@ -89,7 +95,9 @@ def post_id(url):
 
 
 def comment_identity(url, source_url):
-    """Only accept comment links belonging to the requested post."""
+    """Kiểm tra liên kết có thuộc bài đang crawl rồi trả ID bình luận, ID cha và permalink.
+    Phản hồi dùng ID riêng.
+    """
     try:
         url, source_url = facebook_url(url), facebook_url(source_url)
     except ValueError:
@@ -101,6 +109,8 @@ def comment_identity(url, source_url):
              parse_qs(b.query).get('story_fbid'))):
         return None, None, None
     q = parse_qs(a.query)
+    # Với phản hồi, reply_comment_id là ID của dòng đang lưu.
+    # comment_id trong cùng liên kết trỏ tới bình luận cha.
     cid = q.get('reply_comment_id', q.get('comment_id', [None]))[0]
     if not cid or not cid.isdigit():
         return None, None, None
@@ -111,7 +121,9 @@ def comment_identity(url, source_url):
 
 
 def observations(candidates, source_url):
-    """Candidates contain only a specific comment body, never whole article text."""
+    """Kiểm tra kết quả bộ đọc DOM và dựng bản ghi cho từng bình luận. Trả danh sách bản ghi
+    cùng số mục không hợp lệ.
+    """
     rows, errors = [], 0
     for item in candidates:
         if not isinstance(item.get('text_raw'), str) or not valid_text_metadata(item) or not valid_extra_metadata(item):
@@ -140,6 +152,7 @@ def observations(candidates, source_url):
 
 
 def created_at(value):
+    """Giữ thời điểm ISO có múi giờ. Trả None khi dữ liệu thiếu hoặc sai định dạng."""
     from datetime import datetime
     try:
         return value if value and datetime.fromisoformat(value.replace('Z','+00:00')).tzinfo else None

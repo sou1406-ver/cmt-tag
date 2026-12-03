@@ -21,6 +21,9 @@ class RemotePredictionError(RuntimeError):
 
 
 def load_proof(name):
+    """Đọc hồ sơ ghim checkpoint gốc của PhoBERT hoặc ViSoBERT, gồm revision và mã băm các
+    tệp.
+    """
     if name not in BERT_NAMES:
         raise ValueError("Mô hình BERT không hợp lệ.")
     return json.loads((PROOFS / f"{name}.json").read_text(encoding="utf-8"))
@@ -28,6 +31,9 @@ def load_proof(name):
 
 class BertTokenizer:
     def __init__(self, name, proof):
+        """Tải tokenizer cục bộ đã đối chiếu với revision và mã băm ghi trong hồ sơ
+        checkpoint.
+        """
         from transformers import AutoTokenizer
 
         self.name = name
@@ -44,6 +50,11 @@ class BertTokenizer:
         self.pad = self.tokenizer.pad_token_id
 
     def encode(self, texts):
+        # PhoBERT cần tách từ tiếng Việt trước. ViSoBERT dùng trực tiếp tokenizer
+        # của checkpoint. Cả hai cắt đầu vào theo cùng giới hạn token.
+        """Đổi danh sách văn bản thành danh sách token ID. PhoBERT tách từ bằng PyVi trước
+        khi tokenize.
+        """
         if self.name == "phobert":
             from pyvi import ViTokenizer
 
@@ -54,6 +65,9 @@ class BertTokenizer:
 
 class ModalBert:
     def __init__(self, entry, train_sha256):
+        """Nạp tokenizer và nối hàm dự đoán trên Modal cho đúng checkpoint của snapshot
+        train.
+        """
         local_client = ROOT / "data" / "local_models" / "modal_client"
         if (local_client / "modal").is_dir() and str(local_client) not in sys.path:
             sys.path.append(str(local_client))
@@ -70,12 +84,15 @@ class ModalBert:
         self.train_sha256 = train_sha256
 
     def predict(self, text):
+        """Nhận một câu đã chuẩn hóa và trả nhãn cùng điểm ba lớp sau khi kiểm phản hồi."""
         encoded, = self.tokenizer.encode([text])
         return self.validate_prediction(self.run_remote(encoded))
 
     def predict_batch(self, texts):
+        """Nhận nhiều câu đã chuẩn hóa, gửi theo lô và trả dự đoán theo thứ tự đầu vào."""
         encoded = self.tokenizer.encode(list(texts))
         predictions = []
+        # Chia theo giới hạn của API Modal và giữ thứ tự câu trong kết quả.
         for start in range(0, len(encoded), PREDICTION_BATCH_SIZE):
             batch = encoded[start:start + PREDICTION_BATCH_SIZE]
             results = self.run_remote(batch)
@@ -85,12 +102,18 @@ class ModalBert:
         return predictions
 
     def run_remote(self, encoded):
+        """Gọi hàm dự đoán từ xa bằng mã checkpoint và token ID, quy lỗi mạng về lỗi của web
+        demo.
+        """
         try:
             return self.remote.remote(self.checkpoint, encoded)
         except Exception as exc:
             raise RemotePredictionError("Modal chưa trả kết quả. M có thể thử lại hoặc chọn baseline.") from exc
 
     def validate_prediction(self, result):
+        """Kiểm phản hồi có đúng snapshot, đúng ba lớp và nhãn là lớp đạt điểm lớn nhất
+        không.
+        """
         if not isinstance(result, dict):
             raise RemotePredictionError("Modal trả kết quả BERT không hợp lệ.")
         if result.get("train_sha256") != self.train_sha256:
@@ -105,7 +128,7 @@ class ModalBert:
 
 
 def enable():
-    """Probe both deployed models with a synthetic sentence, then enable them for the local web app."""
+    """Dự đoán thử một câu mẫu bằng mỗi BERT rồi ghi cấu hình để web cục bộ sử dụng."""
     from src.web_demo import DEFAULT_TRAIN_DIR, read_train
 
     source = RECEIPT.with_name("bert_modal_trained.json")

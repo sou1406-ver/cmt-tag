@@ -1,7 +1,6 @@
 # Research payloads stay local: raw, imports, labels, reservations, models.
 /data/
-/outputs/*
-!/outputs/README.md
+/outputs/
 # Local blind-test source lists/receipts; never publish candidate URLs or evidence.
 /test_posts.csv
 /test_posts.xlsx

@@ -16,10 +16,12 @@ from src.web_demo import MODEL_NAMES, T2_RESULTS_DIR, read_train
 
 
 def read_t2_input(train_dir):
+    """Xác minh snapshot train và T2 đã khóa. Trả metadata, mã băm và các dòng dùng để chấm."""
     train_manifest = verify(train_dir)
     if train_manifest["kind"] != SNAPSHOT_KIND:
         raise ValueError("T2 evaluation requires the final consensus train set")
     _, _, dataset = read_train(train_dir)
+    # Snapshot train ghi rõ manifest của T2 đã khóa. Kiểm hash trước khi chấm.
     test_manifest_path = ROOT / train_manifest["test_manifest"]
     if sha(test_manifest_path) != train_manifest["inputs_sha256"][train_manifest["test_manifest"]]:
         raise ValueError("The frozen T2 manifest differs from the train snapshot reference")
@@ -42,13 +44,20 @@ def read_t2_input(train_dir):
 
 
 def score_predictions(targets, labels):
+    """Tính Accuracy và Macro-F1 từ hai danh sách nhãn đúng thứ tự, với POS, NEG và NEU được
+    tính ngang nhau cho Macro-F1.
+    """
     if len(labels) != len(targets) or set(labels) - set(LABELS):
         raise ValueError("Invalid T2 predictions")
+    # Macro-F1 tính F1 từng lớp rồi lấy trung bình với trọng số ngang nhau.
     return dict(macro_f1=float(f1_score(targets, labels, labels=LABELS, average="macro", zero_division=0)),
                 accuracy=float(accuracy_score(targets, labels)))
 
 
 def evaluate(train_dir, models_dir, output):
+    """Dùng baseline đã lưu và BERT trên Modal để dự đoán T2, tính điểm rồi lưu kết quả và dự
+    đoán từng ID.
+    """
     if output.exists():
         raise FileExistsError("Evaluation already exists. Use the sealed results.")
     dataset, test_sha, rows = read_t2_input(train_dir)

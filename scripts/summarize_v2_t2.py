@@ -13,6 +13,9 @@ from src.web_demo import MODEL_NAMES, T2_ALL_MODELS_RESULTS_DIR, T2_DETAILED_RES
 
 
 def summarize():
+    """Đọc dự đoán T2 đã lưu để tính đủ Accuracy, Macro-P/R/F1 và ma trận nhầm lẫn theo từng
+    mô hình, từng seed.
+    """
     source = T2_ALL_MODELS_RESULTS_DIR
     report = verify(source)
     rows = read_jsonl(source / "predictions.local.jsonl")
@@ -28,6 +31,7 @@ def summarize():
     seeds = [str(seed) for seed in report["seeds"]]
     targets = [row["gold"] for row in rows]
     scores, deviations, per_run, matrices = {}, {}, {}, {}
+    # Tính lại các chỉ số từ dự đoán đã lưu theo từng seed.
     for model in (*MODEL_NAMES, *BERT_NAMES):
         per_run[model], matrices[model] = {}, {}
         for seed in seeds:
@@ -41,6 +45,7 @@ def summarize():
                 macro_recall=float(recall_score(targets, predicted, labels=LABELS, average="macro", zero_division=0)),
             )
             matrices[model][seed] = confusion_matrix(targets, predicted, labels=LABELS).tolist()
+        # stdev dùng mẫu số n−1, với n là số seed trên cùng bộ test.
         values = {metric: [run[metric] for run in per_run[model].values()] for metric in per_run[model][seeds[0]]}
         scores[model] = {metric: mean(points) for metric, points in values.items()}
         deviations[model] = {metric: stdev(points) for metric, points in values.items()}

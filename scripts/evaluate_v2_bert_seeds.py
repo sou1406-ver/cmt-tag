@@ -16,6 +16,9 @@ from src.web_demo import MODEL_NAMES, T2_RESULTS_DIR, T2_THREE_SEED_RESULTS_DIR
 
 
 def evaluate(output, wait_seconds):
+    """Chấm checkpoint BERT của hai seed bổ sung, ghép với seed đầu và lưu điểm trung bình,
+    độ lệch chuẩn cùng dự đoán theo ID.
+    """
     if output.exists():
         raise FileExistsError("Use the sealed three-seed evaluation already on disk")
     dataset, test_sha, rows = read_t2_input(FINAL)
@@ -38,6 +41,7 @@ def evaluate(output, wait_seconds):
 
     texts = [row["text"] for row in rows]
     targets = [row["label"] for row in rows]
+    # Dùng lại kết quả seed đầu đã đối chiếu. Chỉ chờ và chấm hai seed bổ sung.
     per_seed = {name: {SEEDS[0]: original_report["scores"][name]} for name in BERT_NAMES}
     predictions = {name: {SEEDS[0]: [row["predicted"][name] for row in original_predictions]} for name in BERT_NAMES}
     pending = [(name, seed) for name in BERT_NAMES for seed in SEEDS[1:]]
@@ -60,6 +64,7 @@ def evaluate(output, wait_seconds):
             source = dict(test_sha256=test_sha, checkpoint_receipt_sha256=sha(entry_path))
             cache_exists = cached.exists()
             if cache_exists:
+                # Dự đoán lưu lại chỉ dùng được với đúng checkpoint và đúng T2.
                 saved = verify(cached)
                 if any(saved[key] != value for key, value in source.items()):
                     raise ValueError(f"Saved predictions mismatch for {name} seed {seed}")
